@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <title>GlucoJourney – Barcode Scanner</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!-- Barcode Scanner -->
+    <script
+      src="https://unpkg.com/html5-qrcode"
+      type="text/javascript"
+    ></script>
+
+    <style>
+      body {
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+          sans-serif;
+        background: #f9fafb;
+        padding: 16px;
+        color: #111827;
+      }
+      .container {
+        max-width: 480px;
+        margin: 0 auto;
+      }
+      h1 {
+        font-size: 1.4rem;
+        margin-bottom: 4px;
+      }
+      .subtitle {
+        font-size: 0.9rem;
+        color: #6b7280;
+        margin-bottom: 16px;
+      }
+      .card {
+        background: #fff;
+        border-radius: 12px;
+        padding: 16px;
+        box-shadow: 0 10px 25px rgba(15, 23, 42, 0.08);
+        margin-bottom: 16px;
+      }
+      .tag {
+        display: inline-block;
+        font-size: 0.75rem;
+        background: #eef2ff;
+        color: #4338ca;
+        border-radius: 999px;
+        padding: 2px 8px;
+        margin-bottom: 8px;
+      }
+      button,
+      input {
+        font: inherit;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid #d1d5db;
+      }
+      button {
+        cursor: pointer;
+        border: none;
+        background: #4f46e5;
+        color: #fff;
+        font-weight: 500;
+      }
+      button.secondary {
+        background: #e5e7eb;
+        color: #111827;
+      }
+      .controls {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .status {
+        font-size: 0.85rem;
+        margin-top: 6px;
+        color: #6b7280;
+      }
+      .result {
+        background: #f3f4f6;
+        border-radius: 8px;
+        padding: 10px;
+        margin-top: 8px;
+        font-size: 0.9rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>GlucoJourney</h1>
+      <p class="subtitle">
+        Scan barcode makanan & analisis dampak gula darah (OpenFoodFacts)
+      </p>
+
+      <!-- Scanner -->
+      <div class="card">
+        <div class="tag">Barcode Scanner</div>
+        <div class="controls">
+          <button id="startBtn">Start Camera</button>
+          <button id="stopBtn" class="secondary" disabled>Stop</button>
+        </div>
+        <div id="reader" style="width: 100%; min-height: 260px"></div>
+        <div id="status" class="status">Status: idle</div>
+        <div id="result" class="result">Hasil akan muncul di sini</div>
+      </div>
+
+      <!-- Manual -->
+      <div class="card">
+        <div class="tag">Manual Input</div>
+        <div class="controls">
+          <input
+            id="manualInput"
+            placeholder="Masukkan barcode"
+            style="flex: 1"
+          />
+          <button id="manualBtn">Check</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const reader = new Html5Qrcode("reader");
+      const statusEl = document.getElementById("status");
+      const resultEl = document.getElementById("result");
+      const startBtn = document.getElementById("startBtn");
+      const stopBtn = document.getElementById("stopBtn");
+
+      /* ===============================
+     GLUCO IMPACT LOGIC
+  =============================== */
+      function getGlucoImpact(sugar) {
+        if (typeof sugar !== "number") {
+          return { label: "UNKNOWN", color: "#4b5563", bg: "#e5e7eb" };
+        }
+        if (sugar < 5) return { label: "LOW", color: "#166534", bg: "#dcfce7" };
+        if (sugar <= 15)
+          return { label: "MEDIUM", color: "#854d0e", bg: "#fef9c3" };
+        return { label: "HIGH", color: "#991b1b", bg: "#fee2e2" };
+      }
+
+      /* ===============================
+     FETCH OPENFOODFACTS
+  =============================== */
+      async function fetchFood(barcode) {
+        statusEl.textContent = "Status: fetching product data...";
+        resultEl.textContent = "Loading...";
+
+        try {
+          const res = await fetch(
+            `https://world.openfoodfacts.org/api/v0/product/${barcode}.json`
+          );
+          const data = await res.json();
+
+          if (data.status !== 1) {
+            resultEl.innerHTML = `<b>Barcode:</b> ${barcode}<br/>Produk tidak ditemukan.`;
+            return;
+          }
+
+          const p = data.product;
+          const nutr = p.nutriments || {};
+
+          const sugar100 = nutr.sugars_100g;
+          const calories100 = nutr["energy-kcal_100g"];
+          const carbs100 = nutr.carbohydrates_100g;
+          const fat100 = nutr.fat_100g;
+          const protein100 = nutr.proteins_100g;
+
+          // Estimasi serving (kalau ada)
+          let sugarServing = null;
+          let caloriesServing = null;
+
+          if (p.serving_size && sugar100 && calories100) {
+            const match = p.serving_size.match(/(\d+(\.\d+)?)/);
+            if (match) {
+              const grams = parseFloat(match[1]);
+              sugarServing = (grams * sugar100) / 100;
+              caloriesServing = (grams * calories100) / 100;
+            }
+          }
+
+          const impact = getGlucoImpact(
+            sugarServing != null ? sugarServing : sugar100
+          );
+
+          resultEl.innerHTML = `
+        <div style="display:flex;gap:10px;">
+          ${
+            p.image_front_small_url
+              ? `<img src="${p.image_front_small_url}" style="width:70px;height:70px;border-radius:8px;object-fit:cover;">`
+              : ""
+          }
+          <div>
+            <b>${p.product_name || "Unknown product"}</b><br/>
+            <small>${p.brands || ""} · ${barcode}</small><br/>
+            ${p.serving_size ? `<small>Serving: ${p.serving_size}</small>` : ""}
+          </div>
+        </div>
+
+        <div style="
+          margin-top:6px;
+          display:inline-block;
+          padding:3px 8px;
+          border-radius:999px;
+          background:${impact.bg};
+          color:${impact.color};
+          font-size:0.75rem;
+          font-weight:600;">
+          Gluco Impact: ${impact.label}
+        </div>
+
+        <ul style="margin-top:8px;padding-left:18px;">
+          <li>Sugar: ${sugar100 ?? "?"} g /100g</li>
+          <li>Calories: ${calories100 ?? "?"} kcal /100g</li>
+          <li>Carbs: ${carbs100 ?? "?"} g /100g</li>
+          <li>Fat: ${fat100 ?? "?"} g /100g</li>
+          <li>Protein: ${protein100 ?? "?"} g /100g</li>
+          ${
+            sugarServing != null
+              ? `<li><b>Sugar per serving:</b> ${sugarServing.toFixed(
+                  1
+                )} g</li>`
+              : ""
+          }
+        </ul>
+
+        <div style="font-size:0.75rem;color:#9ca3af;">
+          Source: OpenFoodFacts
+        </div>
+      `;
+
+          statusEl.textContent = "Status: success";
+        } catch (err) {
+          console.error(err);
+          statusEl.textContent = "Status: error fetching data";
+          resultEl.textContent = "Terjadi kesalahan.";
+        }
+      }
+
+      /* ===============================
+     CAMERA HANDLING
+  =============================== */
+      startBtn.onclick = () => {
+        reader
+          .start(
+            { facingMode: "environment" },
+            { fps: 10, qrbox: { width: 250, height: 250 } },
+            (text) => {
+              reader.stop();
+              startBtn.disabled = false;
+              stopBtn.disabled = true;
+              fetchFood(text);
+            }
+          )
+          .then(() => {
+            statusEl.textContent = "Status: scanning...";
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+          })
+          .catch((err) => {
+            statusEl.textContent = "Camera error: " + err;
+          });
+      };
+
+      stopBtn.onclick = () => {
+        reader.stop().then(() => {
+          statusEl.textContent = "Status: stopped";
+          startBtn.disabled = false;
+          stopBtn.disabled = true;
+        });
+      };
+
+      /* ===============================
+     MANUAL INPUT
+  =============================== */
+      document.getElementById("manualBtn").onclick = () => {
+        const code = document.getElementById("manualInput").value.trim();
+        if (!code) return;
+        fetchFood(code);
+      };
+    </script>
+  </body>
+</html>
